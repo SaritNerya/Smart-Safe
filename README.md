@@ -3,6 +3,33 @@
 Team: Tov and Sarit. Board: Freenove FNK0017 (Arduino UNO R3 compatible).
 Development: Wokwi simulation first (stages 1-6), then the real kit (stage 7).
 
+## Purpose
+A small smart safe model. A 4-digit code typed on a keypad opens the lock (servo). Three wrong codes in a row, or a strong shake while the safe is locked, start an alarm (buzzer). An LCD shows the state, and UART reports the state and accepts control commands. Three states: LOCKED, UNLOCKED, ALERT.
+
+## Components
+Freenove FNK0017 kit:
+- Control board (Arduino UNO R3 compatible)
+- LCD1602 with I2C backpack
+- 4x4 membrane keypad
+- SG90 servo (lock)
+- Active buzzer, NPN transistor S8050 and a 1k resistor
+- Vibration switch
+- Breadboard (Project Board) and jumper wires
+
+## Libraries and tools
+- LiquidCrystal I2C (Frank de Brabander), version ____
+- Servo, Wire (Arduino core)
+- avr-libc: avr/eeprom.h, avr/wdt.h, util/atomic.h
+- Arduino IDE ____, Arduino AVR Boards ____
+
+## Build, upload, run
+1. Put all files in a folder named `smart_safe` (the .ino name must match the folder name).
+2. In `config.h` set `SIM_BUZZER_TONE` to 0 (active buzzer) and check `LCD_I2C_ADDR` (0x27 or 0x3F).
+3. In Arduino IDE choose Board: Arduino Uno and the COM port, then Upload.
+4. Open Serial Monitor: 9600 baud, line ending Newline.
+5. Default code: 1234 then #. A locks, B changes the code (only when unlocked).
+6. UART commands: STATUS, LOCK, RESET, SETCODE nnnn, FAULT, TIMES, REBOOT, HANG.
+
 ## Files
 | File | Role |
 |---|---|
@@ -12,7 +39,7 @@ Development: Wokwi simulation first (stages 1-6), then the real kit (stage 7).
 | hal_keypad.* | 4x4 keypad (own matrix scan, no library) |
 | hal_vibration.* | vibration switch on INT0 (pushbutton in Wokwi) |
 | hal_lock.* | SG90 servo lock |
-| hal_buzzer.* | buzzer |
+| hal_buzzer.* | active buzzer (driven through an NPN transistor on the kit) |
 | hal_display.* | LCD1602 over I2C |
 | uart_cmd.* | UART commands and status report |
 | sys_status.* | status flag byte (bit masks) and freeRam() |
@@ -21,7 +48,9 @@ Development: Wokwi simulation first (stages 1-6), then the real kit (stage 7).
 | diagram.json, libraries.txt | Wokwi simulation |
 
 ## Pin map
-D2 vibration (INT0) | D4-D7 keypad rows | A0-A3 keypad columns | D9 servo | D12 buzzer | D13 status LED (blinks when the LCD is missing) | A4/A5 LCD SDA/SCL
+D2 vibration (INT0) | D4-D7 keypad rows R1-R4 | A0-A3 keypad columns C1-C4 | D9 servo | D12 buzzer | D13 status LED (blinks when the LCD is missing) | A4/A5 LCD SDA/SCL
+
+The keypad ribbon has printed pin numbers 1-8: 1 = R1 ... 4 = R4, 5 = C1 ... 8 = C4.
 
 ## Log
 ### Stage 1 - skeleton in Wokwi
@@ -33,7 +62,7 @@ D2 vibration (INT0) | D4-D7 keypad rows | A0-A3 keypad columns | D9 servo | D12 
 - hal_keypad: Keypad library, 30ms debounce, returns one key per press.
 - hal_vibration: ISR on INT0 (FALLING) only counts edges and saves the time; vibrationUpdate() copies them inside ATOMIC_BLOCK and counts at most one hit per VIB_DEBOUNCE_MS; VIBRATION after VIB_HITS_TO_ALARM hits within VIB_WINDOW_MS.
 - Test: keys print "KEY x" on Serial; red button presses print "hit n/3" and then "VIBRATION".
-- Initial values from simulation: VIB_DEBOUNCE_MS 50, VIB_HITS_TO_ALARM 3, VIB_WINDOW_MS 1000 (to be tuned on the real switch in stage 7).
+- Initial values from simulation: VIB_DEBOUNCE_MS 50, VIB_HITS_TO_ALARM 3, VIB_WINDOW_MS 1000 (tuned on the real switch in stage 7, final values in the stage 7 section).
 
 ### Stage 3 - outputs (servo + buzzer)
 - hal_lock: Servo library on D9. lockOpen()/lockClose() only send the angle and save the time; lockUpdate() detaches the servo after SERVO_MOVE_MS (800ms) without blocking (saves power, stops jitter). Power-up position is LOCKED.
@@ -77,7 +106,7 @@ D2 vibration (INT0) | D4-D7 keypad rows | A0-A3 keypad columns | D9 servo | D12 
 - Wokwi finding: with the first version (every 10ms all 4 rows switched OUTPUT/INPUT = ~800 pin changes per second) the simulation ran slower than real time, so beeps sounded longer and keys felt slow. Fix: between scans all rows stay output LOW, and each scan first reads only the 4 columns; the row-by-row scan runs only when a column is LOW (a key is down). Idle = no pin changes at all, also less CPU work on the real board.
 - A/B test in Wokwi (2026-12-09): with the Keypad library the beeps were just as long, so the keypad scan is not the cause. Likely cause: tone() in the simulation (Timer2 interrupt toggles the buzzer pin ~4000 times per second, which slows the simulator during a beep). The kit's active buzzer (SIM_BUZZER_TONE 0) has no tone(). Kept the own scan; to be re-checked on the hardware in stage 7.
 - LCD fault (plan section 6), in hal_display:
-  - Detect: every LCD_CHECK_MS (1s) Wire.beginTransmission(0x27) + endTransmission() == 0. Wire.setWireTimeout(3ms) so a stuck bus returns an error instead of freezing loop().
+  - Detect: every LCD_CHECK_MS (1s) Wire.beginTransmission(LCD address) + endTransmission() == 0. Wire.setWireTimeout(3ms) so a stuck bus returns an error instead of freezing loop().
   - React: FLAG_LCD_OK down, no I2C writes, `ERR LCD` on UART, D13 blinks every 250ms. Keys, vibration, alarm and UART keep working; the safe stays in its state.
   - Recover: lcd.init() blocks ~1.1s (delay(1000) inside the library), so the HD44780 init commands (0x33, 0x32, 0x28, 0x0C, 0x01, 0x06) are sent one per loop, 10ms apart, then the current screen is redrawn from the RAM copy and `LCD OK` is sent.
   - Simulation: UART FAULT makes the LCD count as missing for LCD_FAULT_SIM_MS (5s), then the real check runs and the recovery happens. On the kit: pull the SDA wire.
@@ -113,3 +142,32 @@ D2 vibration (INT0) | D4-D7 keypad rows | A0-A3 keypad columns | D9 servo | D12 
 - Build (avr-gcc 7.3, same script for both): bonus 1 Flash 15348 / RAM 754 -> bonus 3 Flash 15776 / RAM 767 bytes (+13: 4 .noinit bytes, cause, flags). Numbers in the Arduino IDE / Wokwi may differ a little.
 - AI use: code drafted with an AI assistant; checked by an avr-gcc build, the disassembly (watchdogEarly sits in .init3 before the RAM clear), and simavr (an AVR simulator): power-on -> `POWER MCUSR=0x01`; 3s with wdt_reset() -> no reset; REBOOT -> `WATCHDOG (REBOOT command) MCUSR=0x08`; HANG -> reset after 2s, `WATCHDOG (loop stuck) MCUSR=0x08`; full program runs without a reset. (simavr does not do the "interrupts off -> reset on the 2nd timeout" rule, so that case is checked only from the datasheet.)
 - Wokwi result (2026-12-09): power-on -> `Reset by: POWER (guess) MCUSR=0x00` (Wokwi leaves MCUSR at 0 at power-on, so the RAM fallback decided); HANG -> OK, ~2s freeze, `Reset by: WATCHDOG (loop stuck) MCUSR=0x08`; REBOOT -> `Reset by: WATCHDOG (REBOOT command) MCUSR=0x08` (Wokwi keeps RAM through a reset, so the note works); in ALERT both HANG and REBOOT -> ERR STATE, no reset, alarm went on, correct code -> UNLOCKED. LOOPMAX 17.0ms, RAM=1245 free and stable. Bonus 3 done.
+
+### Stage 7 - real hardware (2026-12-__)
+- Built on the kit breadboard (Project Board). 5V and GND of the control board feed the breadboard power rails; every part takes power from the rails.
+- Wiring (printed pin numbers on the board):
+  - LCD1602 I2C: SDA A4, SCL A5, VCC 5V, GND
+  - Keypad ribbon (pins 1-8) in breadboard columns 1-8: R1-R4 to pins 4, 5, 6, 7 and C1-C4 to A0, A1, A2, A3
+  - Servo SG90: signal pin 9, red to 5V, brown to GND (power from ____: breadboard rail / power module)
+  - Active buzzer: pin 12 through a 1k resistor to the base of NPN S8050; emitter to GND; collector to the buzzer minus leg; buzzer plus leg to 5V
+  - Vibration switch: pin 2 and GND, `INPUT_PULLUP`, interrupt INT0 (FALLING)
+- Settings used: SIM_BUZZER_TONE 0, LCD_I2C_ADDR ____, VIB_DEBOUNCE_MS ____, VIB_HITS_TO_ALARM ____, VIB_WINDOW_MS ____.
+- Findings on the hardware:
+  - Keypad: the ribbon must follow the printed numbers 1-8 (1 = R1, 8 = C4). A wrong order gave wrong keys (one key read as another) and a dead row.
+  - Buzzer: the round body covers breadboard holes, so the wire goes to another hole of the same column; the two power rails on opposite sides of the breadboard are separate, so wires go to the rails that are connected to 5V and GND.
+  - Vibration switch: closes the contact only on a strong, short shake, so the hit count and window in config.h decide what counts as an alarm. Wiring check: a small sketch prints pin 2 (1 at rest, 0 when the contact closes).
+  - Upload error "cannot open port COM3": check the USB cable (data cable), choose the port again in Tools > Port, close Serial Monitor.
+  - The loop time and free RAM on the real board: LOOPMAX ____ ms, RAM ____ bytes (from STATUS).
+- Final build (Arduino IDE): Flash ____ bytes, RAM ____ bytes.
+- AI use: the wiring guide and the debugging of connection problems were done with an AI assistant, and checked on the board: keys and sensor read in Serial Monitor, buzzer heard, servo moved.
+
+## Tests (stage 7)
+| # | Action | Expected | Actual |
+|---|---|---|---|
+| 1 | Type 1234 and # while LOCKED | Servo to 90 degrees, LCD "OPEN", `STATE=UNLOCKED`; A locks again | ____ |
+| 2 | Type 3 wrong codes in a row | ALERT, LCD "ALARM!", buzzer 200/200ms; correct code silences it | ____ |
+| 3 | Shake the safe while LOCKED | ALERT and buzzer, VIB counter goes up | ____ |
+| 4 | Keep typing while the buzzer is on | Every key is read at once (no blocking) | ____ |
+| 5 | UART: `STATUS`, `LOCK` in LOCKED, `HELLO`, a line longer than 16 characters | Status line; `ERR STATE`; `ERR CMD`; `ERR LEN` | ____ |
+| 6 | Pull the SDA wire, then put it back | `ERR LCD` within ~1s, D13 blinks, the safe keeps its state; then `LCD OK` and the screen is redrawn | ____ |
+| 7 | Response time: from # (correct code) to the servo move | Target: within 100 ms of a valid key press | ____ ms |
