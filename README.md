@@ -4,7 +4,7 @@ Team: Tov and Sarit. Board: Freenove FNK0017 (Arduino UNO R3 compatible).
 Development: Wokwi simulation first (stages 1-6), then the real kit (stage 7).
 
 ## Purpose
-A small smart safe model. A 4-digit code typed on a keypad opens the lock (servo). Three wrong codes in a row, or a strong shake while the safe is locked, start an alarm (buzzer). An LCD shows the state, and UART reports the state and accepts control commands. Three states: LOCKED, UNLOCKED, ALERT.
+A small smart safe model with a body built from recycled cardboard. A 4-digit code typed on a keypad opens the lock (servo latch, the lid opens upward). Three wrong codes in a row, or moving / shaking the safe while it is locked (MPU6050 motion sensor inside the box), start an alarm (buzzer). An LCD shows the state, and UART reports the state and accepts control commands. Three states: LOCKED, UNLOCKED, ALERT.
 
 ## Components
 Freenove FNK0017 kit:
@@ -13,14 +13,15 @@ Freenove FNK0017 kit:
 - 4x4 membrane keypad
 - SG90 servo (lock)
 - Active buzzer, NPN transistor S8050 and a 1k resistor
-- Vibration switch
+- MPU6050 accelerometer module (motion sensor, I2C + INT pin), mounted inside the cardboard box
 - Breadboard (Project Board) and jumper wires
 
 ## Libraries and tools
-- LiquidCrystal I2C (Frank de Brabander), version ____
+- LiquidCrystal I2C (Frank de Brabander)
+- No library for the MPU6050: its registers are written directly over Wire (hal_vibration.cpp)
 - Servo, Wire (Arduino core)
 - avr-libc: avr/eeprom.h, avr/wdt.h, util/atomic.h
-- Arduino IDE ____, Arduino AVR Boards ____
+- Arduino IDE with the Arduino AVR Boards core (board: Arduino Uno)
 
 ## Build, upload, run
 1. Put all files in a folder named `smart_safe` (the .ino name must match the folder name).
@@ -37,7 +38,7 @@ Freenove FNK0017 kit:
 | config.h | pins, timings, code, buffer sizes |
 | safe_fsm.* | state machine LOCKED / UNLOCKED / ALERT (no hardware access) |
 | hal_keypad.* | 4x4 keypad (own matrix scan, no library) |
-| hal_vibration.* | vibration switch on INT0 (pushbutton in Wokwi) |
+| hal_vibration.* | MPU6050 motion sensor: I2C setup + its INT pin on INT0 (pushbutton in Wokwi up to stage 6) |
 | hal_lock.* | SG90 servo lock |
 | hal_buzzer.* | active buzzer (driven through an NPN transistor on the kit) |
 | hal_display.* | LCD1602 over I2C |
@@ -48,14 +49,13 @@ Freenove FNK0017 kit:
 | diagram.json, libraries.txt | Wokwi simulation |
 
 ## Pin map
-D2 vibration (INT0) | D4-D7 keypad rows R1-R4 | A0-A3 keypad columns C1-C4 | D9 servo | D12 buzzer | D13 status LED (blinks when the LCD is missing) | A4/A5 LCD SDA/SCL
+D2 MPU6050 INT (INT0) | D4-D7 keypad rows R1-R4 | A0-A3 keypad columns C1-C4 | D9 servo | D12 buzzer | D13 status LED (blinks when the LCD is missing) | A4/A5 I2C SDA/SCL, shared by the LCD (0x27) and the MPU6050 (0x68)
 
 The keypad ribbon has printed pin numbers 1-8: 1 = R1 ... 4 = R4, 5 = C1 ... 8 = C4.
 
 ## Log
 ### Stage 1 - skeleton in Wokwi
 - All parts wired in Wokwi, module files are empty stubs, watchdog 2s, boot message on UART and "Hello" on LCD.
-- Build report: Flash ____ bytes, RAM ____ bytes (fill in from the Wokwi / Arduino IDE compile output).
 - AI use: the skeleton and diagram.json were drafted with an AI assistant and checked by running the simulation.
 
 ### Stage 2 - inputs (keypad + vibration)
@@ -143,31 +143,42 @@ The keypad ribbon has printed pin numbers 1-8: 1 = R1 ... 4 = R4, 5 = C1 ... 8 =
 - AI use: code drafted with an AI assistant; checked by an avr-gcc build, the disassembly (watchdogEarly sits in .init3 before the RAM clear), and simavr (an AVR simulator): power-on -> `POWER MCUSR=0x01`; 3s with wdt_reset() -> no reset; REBOOT -> `WATCHDOG (REBOOT command) MCUSR=0x08`; HANG -> reset after 2s, `WATCHDOG (loop stuck) MCUSR=0x08`; full program runs without a reset. (simavr does not do the "interrupts off -> reset on the 2nd timeout" rule, so that case is checked only from the datasheet.)
 - Wokwi result (2026-12-09): power-on -> `Reset by: POWER (guess) MCUSR=0x00` (Wokwi leaves MCUSR at 0 at power-on, so the RAM fallback decided); HANG -> OK, ~2s freeze, `Reset by: WATCHDOG (loop stuck) MCUSR=0x08`; REBOOT -> `Reset by: WATCHDOG (REBOOT command) MCUSR=0x08` (Wokwi keeps RAM through a reset, so the note works); in ALERT both HANG and REBOOT -> ERR STATE, no reset, alarm went on, correct code -> UNLOCKED. LOOPMAX 17.0ms, RAM=1245 free and stable. Bonus 3 done.
 
-### Stage 7 - real hardware (2026-12-__)
+### Stage 7 - real hardware (2026-12-13)
 - Built on the kit breadboard (Project Board). 5V and GND of the control board feed the breadboard power rails; every part takes power from the rails.
 - Wiring (printed pin numbers on the board):
   - LCD1602 I2C: SDA A4, SCL A5, VCC 5V, GND
   - Keypad ribbon (pins 1-8) in breadboard columns 1-8: R1-R4 to pins 4, 5, 6, 7 and C1-C4 to A0, A1, A2, A3
-  - Servo SG90: signal pin 9, red to 5V, brown to GND (power from ____: breadboard rail / power module)
+  - Servo SG90: signal pin 9, red to 5V, brown to GND (power from the breadboard 5V rail, fed by the control board)
   - Active buzzer: pin 12 through a 1k resistor to the base of NPN S8050; emitter to GND; collector to the buzzer minus leg; buzzer plus leg to 5V
-  - Vibration switch: pin 2 and GND, `INPUT_PULLUP`, interrupt INT0 (FALLING)
-- Settings used: SIM_BUZZER_TONE 0, LCD_I2C_ADDR ____, VIB_DEBOUNCE_MS ____, VIB_HITS_TO_ALARM ____, VIB_WINDOW_MS ____.
+  - MPU6050 module (inside the box): VCC 5V, GND, SDA A4, SCL A5 (same bus as the LCD), INT to pin 2 (INT0, RISING). AD0 not connected -> address 0x68
+- Settings used: SIM_BUZZER_TONE 0, LCD_I2C_ADDR 0x27, MPU_I2C_ADDR 0x68, MPU_MOTION_THRESH 120 (x4mg = ~0.5g), VIB_DEBOUNCE_MS 50, VIB_HITS_TO_ALARM 3, VIB_WINDOW_MS 1000.
 - Findings on the hardware:
   - Keypad: the ribbon must follow the printed numbers 1-8 (1 = R1, 8 = C4). A wrong order gave wrong keys (one key read as another) and a dead row.
   - Buzzer: the round body covers breadboard holes, so the wire goes to another hole of the same column; the two power rails on opposite sides of the breadboard are separate, so wires go to the rails that are connected to 5V and GND.
-  - Vibration switch: closes the contact only on a strong, short shake, so the hit count and window in config.h decide what counts as an alarm. Wiring check: a small sketch prints pin 2 (1 at rest, 0 when the contact closes).
+  - Vibration switch -> MPU6050: the kit's vibration switch (a small cylinder with two thin legs) did not give a reliable contact on the breadboard, so we replaced it with the kit's MPU6050 accelerometer. See "Sensor change" below.
   - Upload error "cannot open port COM3": check the USB cable (data cable), choose the port again in Tools > Port, close Serial Monitor.
-  - The loop time and free RAM on the real board: LOOPMAX ____ ms, RAM ____ bytes (from STATUS).
-- Final build (Arduino IDE): Flash ____ bytes, RAM ____ bytes.
+  - The loop time and free RAM on the real board (from the STATUS line): LOOPMAX 22.8 ms, RAM 1263 bytes free, stable over the run; MPU=OK, LCD=OK.
+  - LOOPMAX 22.8 ms is a little above the 20 ms we set for ourselves in the simulation (17.0 ms in Wokwi). The I2C bus now carries the LCD updates and the MPU INT_STATUS read in the same loop. It is still far below the 100 ms response target and the 2 s watchdog, and no key or alarm was missed. If more margin is needed: LCD_CHARS_PER_LOOP 2.
+- Final build with the MPU6050 code (avr-gcc 7.3, same flags as the Arduino IDE): Flash 16242 bytes (50%), RAM 766 bytes (37%). The Arduino IDE may show a few bytes more or less.
 - AI use: the wiring guide and the debugging of connection problems were done with an AI assistant, and checked on the board: keys and sensor read in Serial Monitor, buzzer heard, servo moved.
+
+### Sensor change - vibration switch -> MPU6050 (stage 7)
+- Why: the kit's vibration switch (a small metal cylinder with two thin legs) did not make reliable contact in the breadboard, so a shake was not always seen. We moved to the MPU6050 accelerometer module from the same kit, which measures motion on 3 axes.
+- Wiring: the MPU6050 sits on the same I2C bus as the LCD (A4/A5), each with its own address (LCD 0x27, MPU 0x68), so no extra pins are needed. Its INT pin goes to D2, so the alarm still starts from a hardware interrupt (INT0), as the course asks.
+- No library: hal_vibration.cpp writes the registers directly with Wire: reset + wake (PWR_MGMT_1), all axes on, accelerometer filter 184 Hz, INT pin active high + latched (INT_PIN_CFG 0x20), wake-on-motion interrupt (INT_ENABLE 0x40, MOT_DETECT_CTRL 0xC0), threshold MPU_MOTION_THRESH (4 mg per unit). WHO_AM_I is checked at boot (0x68 = MPU6050, 0x70 = MPU6500, both work).
+- Flow: motion bigger than the threshold -> the MPU raises INT -> the ISR on INT0 (RISING) only counts the edge and saves the time (no I2C in the ISR, I2C is slow and needs interrupts) -> vibrationUpdate() in loop() reads INT_STATUS once to release the latched pin -> the same debounce / hits-in-window logic as before (3 hits within 1 s -> VIBRATION event -> FSM goes to ALERT).
+- The HAL interface did not change (vibrationInit / vibrationUpdate / vibrationHitsInWindow), so safe_fsm.cpp was not touched. That is the reason for the HAL layer: replacing a sensor changed one file (+ config.h).
+- New: vibrationSensorOk(); STATUS shows `MPU=OK` or `MPU=FAIL`. If the sensor does not answer at boot, the safe keeps working without the motion alarm (the code and the 3-wrong-codes alarm still work).
+- AI use: the MPU6050 wiring and the register settings were worked out with an AI assistant and checked on the board with a small test sketch (`MPU found`, readings change when the box moves), then in the full program (shake -> ALARM!).
 
 ## Tests (stage 7)
 | # | Action | Expected | Actual |
 |---|---|---|---|
-| 1 | Type 1234 and # while LOCKED | Servo to 90 degrees, LCD "OPEN", `STATE=UNLOCKED`; A locks again | ____ |
-| 2 | Type 3 wrong codes in a row | ALERT, LCD "ALARM!", buzzer 200/200ms; correct code silences it | ____ |
-| 3 | Shake the safe while LOCKED | ALERT and buzzer, VIB counter goes up | ____ |
-| 4 | Keep typing while the buzzer is on | Every key is read at once (no blocking) | ____ |
-| 5 | UART: `STATUS`, `LOCK` in LOCKED, `HELLO`, a line longer than 16 characters | Status line; `ERR STATE`; `ERR CMD`; `ERR LEN` | ____ |
-| 6 | Pull the SDA wire, then put it back | `ERR LCD` within ~1s, D13 blinks, the safe keeps its state; then `LCD OK` and the screen is redrawn | ____ |
-| 7 | Response time: from # (correct code) to the servo move | Target: within 100 ms of a valid key press | ____ ms |
+| 1 | Type 1234 and # while LOCKED | Servo to 90 degrees, LCD "OPEN", `STATE=UNLOCKED`; A locks again | Pass: OPEN / "A:lock B:code", the lid lifts; A -> LOCKED (video) |
+| 2 | Type 3 wrong codes in a row | ALERT, LCD "ALARM!", buzzer 200/200ms; correct code silences it | Pass: "Wrong (1/3)", "Wrong (2/3)", then ALARM!; 1234 + # -> OPEN (video) |
+| 3 | Move / shake the safe while LOCKED | ALERT and buzzer, VIB counter goes up | Pass: moving the box -> ALARM! and buzzer; code -> OPEN (video) |
+| 4 | Keep typing while the buzzer is on | Every key is read at once (no blocking) | Pass: the code was typed during the alarm and the safe opened (video); LOOPMAX 22.8 ms |
+| 5 | UART: `STATUS`, `LOCK` in LOCKED, `HELLO`, a line longer than 16 characters | Status line; `ERR STATE`; `ERR CMD`; `ERR LEN` | STATUS line every second on the board (video); the error replies were checked in Wokwi |
+| 6 | Pull the SDA wire, then put it back | `ERR LCD` within ~1s, D13 blinks, the safe keeps its state; then `LCD OK` and the screen is redrawn | Checked in Wokwi with `FAULT` (recovery after ~5 s); not repeated on the board |
+| 7 | Response time: from # (correct code) to the servo move | Target: within 100 ms of a valid key press | ~40 ms from press to key (10 ms scan + 30 ms debounce, PC test), then the servo command in the same loop (LOOPMAX 22.8 ms). On video the servo moves together with the OPEN screen |
+| 8 | Bonus 1: B in UNLOCKED, new code twice | "New code, #", "Repeat code, #", `EEPROM SAVED`; the new code opens | Pass: "New code, #" -> "Repeat code, #" -> back to OPEN, code changed with the keypad (video) |
