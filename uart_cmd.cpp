@@ -4,6 +4,7 @@
 #include "hal_display.h"
 #include "sys_status.h"
 #include "code_store.h"
+#include "hal_vibration.h"
 #include "watchdog.h"
 #include <string.h>
 
@@ -78,6 +79,8 @@ static void printStatus() {
   Serial.print(fsmGetAlertVibCount());
   Serial.print(F(" LCD="));
   Serial.print(displayIsOk() ? F("OK") : F("FAIL"));
+  Serial.print(F(" MPU="));
+  Serial.print(vibrationSensorOk() ? F("OK") : F("FAIL"));
 
   unsigned long maxUs = loopMaxUs;         // ms with one decimal, no float
   Serial.print(F(" LOOPMAX="));

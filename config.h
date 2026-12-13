@@ -6,7 +6,7 @@
 
 // ---------- Build mode ----------
 // 1 = Wokwi simulation (buzzer via tone(), pushbutton instead of vibration switch)
-// 0 = real hardware (active buzzer, vibration switch)
+// 0 = real hardware (active buzzer, MPU6050 motion sensor)
 #define SIM_BUZZER_TONE   0
 
 // ---------- UART ----------
@@ -15,7 +15,7 @@
 
 // ---------- Pins ----------
 // D0, D1 reserved for UART (USB)
-#define PIN_VIBRATION     2       // INT0, INPUT_PULLUP
+#define PIN_VIBRATION     2       // INT0, connected to the INT pin of the MPU6050 (active high)
 // D3 free (INT1 reserved for extensions)
 #define PIN_KEY_ROW1      4
 #define PIN_KEY_ROW2      5
@@ -28,7 +28,7 @@
 #define PIN_KEY_COL2      A1
 #define PIN_KEY_COL3      A2
 #define PIN_KEY_COL4      A3
-// A4 = SDA, A5 = SCL (I2C LCD)
+// A4 = SDA, A5 = SCL (I2C: LCD and MPU6050 share the same two wires)
 
 // ---------- LCD ----------
 #define LCD_I2C_ADDR      0x27    // some modules use 0x3F
@@ -67,6 +67,10 @@
 #define LCD_CHECK_MS        1000UL  // I2C check of the LCD (fault detection and recovery)
 #define LED_BLINK_MS        250UL   // D13 blink period while the LCD is missing
 #define MSG_SHOW_MS         1500UL  // how long "Wrong (n/3)" stays on the LCD
+
+// ---------- Motion sensor MPU6050 ----------
+#define MPU_I2C_ADDR        0x68    // 0x69 if the AD0 pin is HIGH
+#define MPU_MOTION_THRESH   120     // motion threshold, 4mg per unit (100 = 400mg), tuned on the sensor
 
 // ---------- Vibration threshold (tuned in stages 2 and 7) ----------
 #define VIB_DEBOUNCE_MS     50UL
